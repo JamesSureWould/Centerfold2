@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -313,7 +315,7 @@ class MediaProcessor:
         abs_original = self.settings.media_dir / rel_original
         abs_original.parent.mkdir(parents=True, exist_ok=True)
 
-        shutil.move(str(src_path), str(abs_original))
+        self._move_to_storage(src_path, abs_original)
         file_size = abs_original.stat().st_size
 
         width = downloaded.width
@@ -384,6 +386,24 @@ class MediaProcessor:
 
         session.delete(item)
         session.commit()
+
+    @staticmethod
+    def _move_to_storage(src: Path, dest: Path) -> None:
+        """Atomically move a downloaded file into main storage, safely handling cross-volume EXDEV."""
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(src, dest)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+            tmp_dest = dest.with_name(f".{dest.name}.part")
+            try:
+                shutil.copy2(src, tmp_dest)
+                os.replace(tmp_dest, dest)
+            except Exception:
+                MediaProcessor._safe_unlink(tmp_dest)
+                raise
+            MediaProcessor._safe_unlink(src)
 
     @staticmethod
     def _safe_unlink(path: Path) -> None:

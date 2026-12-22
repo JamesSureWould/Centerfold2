@@ -85,6 +85,7 @@ class AdapterRegistry:
             instance = adapter_cls(
                 timeout_seconds=cfg.adapter_timeout_seconds,
                 rate_limit_seconds=cfg.rate_limit_seconds,
+                config_dir=cfg.config_dir,
             )
             registry.register(instance)
 

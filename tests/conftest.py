@@ -15,8 +15,9 @@ from app.main import create_app
 @pytest.fixture()
 def test_settings(tmp_path: Path) -> Settings:
     return Settings(
+        config_dir=tmp_path / "config",
+        downloads_dir=tmp_path / "downloads",
         media_dir=tmp_path / "media",
-        db_path=tmp_path / "db" / "test_catalog.db",
         scheduler_enabled=False,
         enable_mock_adapter=True,
         adapter_timeout_seconds=30,

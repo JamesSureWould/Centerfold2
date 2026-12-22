@@ -155,6 +155,19 @@ class GalleryDlAdapter(SourceAdapter):
     def is_available(self) -> bool:
         return shutil.which("gallery-dl") is not None
 
+    def _config_args(self) -> list[str]:
+        """Include optional gallery-dl.conf and cookies.txt from the /config volume."""
+        args: list[str] = []
+        if self.config_dir is None:
+            return args
+        conf_file = self.config_dir / "gallery-dl.conf"
+        if conf_file.is_file():
+            args.extend(["--config", str(conf_file)])
+        cookies_file = self.config_dir / "cookies.txt"
+        if cookies_file.is_file():
+            args.extend(["--cookies", str(cookies_file)])
+        return args
+
     def search(self, query: str, limit: int = 20) -> list[SearchResult]:
         """Inspect a gallery-dl compatible URL or extractor query without saving files."""
         target = query.strip()
@@ -164,6 +177,7 @@ class GalleryDlAdapter(SourceAdapter):
         capped_limit = max(1, min(limit, 100))
         cmd = [
             "gallery-dl",
+            *self._config_args(),
             "--dump-json",
             "--no-colors",
             "--range",
@@ -245,6 +259,7 @@ class GalleryDlAdapter(SourceAdapter):
 
         cmd = [
             "gallery-dl",
+            *self._config_args(),
             "--no-colors",
             "--no-part",
             "--write-metadata",

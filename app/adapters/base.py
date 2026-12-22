@@ -136,9 +136,11 @@ class SourceAdapter(ABC):
         self,
         timeout_seconds: int = 180,
         rate_limit_seconds: float = 1.5,
+        config_dir: Optional[Path] = None,
     ) -> None:
         self.timeout_seconds = max(5, int(timeout_seconds))
         self.rate_limit_seconds = max(0.0, float(rate_limit_seconds))
+        self.config_dir = config_dir
         self._rate_lock = threading.Lock()
         self._last_request_ts: float = 0.0
 

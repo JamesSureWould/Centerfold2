@@ -5,13 +5,22 @@ services:
       dockerfile: Dockerfile
     container_name: archivevault
     ports:
-      - "${APP_PORT:-8000}:8000"
+      # Override HOST_PORT or APP_PORT in .env (or shell) if port 8000 is already in use
+      - "${HOST_PORT:-${APP_PORT:-8000}}:${APP_PORT:-8000}"
     volumes:
-      - ./data/media:/data/media
-      - ./data/db:/data/db
+      # Appdata & SQLite database (/config/db/catalog.db, optional gallery-dl.conf, yt-dlp.conf, cookies.txt)
+      - ${HOST_CONFIG_DIR:-./data/config}:/config
+      # Temporary download staging area before validated files move into main media storage
+      - ${HOST_DOWNLOADS_DIR:-./data/downloads}:/downloads
+      # Permanent media library (originals + generated thumbnails)
+      - ${HOST_MEDIA_DIR:-./data/media}:/data/media
     environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: ${APP_PORT:-8000}
+      CONFIG_DIR: /config
+      DB_PATH: ${DB_PATH:-/config/db/catalog.db}
+      DOWNLOADS_DIR: /downloads
       MEDIA_DIR: /data/media
-      DB_PATH: /data/db/catalog.db
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
       POLL_TICK_SECONDS: ${POLL_TICK_SECONDS:-30}
@@ -21,7 +30,7 @@ services:
       ENABLE_MOCK_ADAPTER: ${ENABLE_MOCK_ADAPTER:-false}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${APP_PORT:-8000}/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

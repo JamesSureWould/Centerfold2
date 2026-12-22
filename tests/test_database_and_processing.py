@@ -17,7 +17,12 @@ from app.models import MediaItem, MediaTag, Tag
 from app.services.media_processor import MediaProcessor
 
 
-def test_database_tables_and_sqlite_pragmas(app_instance) -> None:
+def test_database_tables_and_sqlite_pragmas(app_instance, test_settings: Settings) -> None:
+    assert test_settings.db_path == test_settings.config_dir / "db" / "catalog.db"
+    assert test_settings.db_path.exists()
+    assert test_settings.staging_dir == test_settings.downloads_dir
+    assert test_settings.downloads_dir.is_dir()
+
     inspector = inspect(app_instance.state.engine)
     table_names = set(inspector.get_table_names())
     expected = {

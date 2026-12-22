@@ -78,6 +78,19 @@ class YtDlpAdapter(SourceAdapter):
     def is_available(self) -> bool:
         return shutil.which("yt-dlp") is not None
 
+    def _config_args(self) -> list[str]:
+        """Include optional yt-dlp.conf and cookies.txt from the /config volume."""
+        args: list[str] = []
+        if self.config_dir is None:
+            return args
+        conf_file = self.config_dir / "yt-dlp.conf"
+        if conf_file.is_file():
+            args.extend(["--config-locations", str(conf_file)])
+        cookies_file = self.config_dir / "cookies.txt"
+        if cookies_file.is_file():
+            args.extend(["--cookies", str(cookies_file)])
+        return args
+
     def search(self, query: str, limit: int = 20) -> list[SearchResult]:
         """Search via yt-dlp or inspect a video/playlist URL without downloading files."""
         cleaned = query.strip()
@@ -89,6 +102,7 @@ class YtDlpAdapter(SourceAdapter):
 
         cmd = [
             "yt-dlp",
+            *self._config_args(),
             "--dump-single-json",
             "--flat-playlist",
             "--no-warnings",
@@ -175,6 +189,7 @@ class YtDlpAdapter(SourceAdapter):
 
         cmd = [
             "yt-dlp",
+            *self._config_args(),
             "--no-warnings",
             "--no-overwrites",
             "--restrict-filenames",

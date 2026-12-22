@@ -119,8 +119,13 @@ class MockSourceAdapter(SourceAdapter):
         self,
         timeout_seconds: int = 60,
         rate_limit_seconds: float = 0.0,
+        config_dir: Optional[Path] = None,
     ) -> None:
-        super().__init__(timeout_seconds=timeout_seconds, rate_limit_seconds=0.0)
+        super().__init__(
+            timeout_seconds=timeout_seconds,
+            rate_limit_seconds=0.0,
+            config_dir=config_dir,
+        )
 
     def _build_catalog_specs(self, query: str, limit: int) -> list[dict[str, Any]]:
         """Generate deterministic synthetic entries for any query or URL."""

@@ -120,6 +120,29 @@ def test_yt_dlp_adapter_search_parsing() -> None:
     assert "2d_reel" in results[0].tags
 
 
+def test_adapters_load_optional_config_dir_files(tmp_path: Path) -> None:
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir()
+    gdl_conf = cfg_dir / "gallery-dl.conf"
+    ytdlp_conf = cfg_dir / "yt-dlp.conf"
+    cookies = cfg_dir / "cookies.txt"
+    gdl_conf.write_text("{}", encoding="utf-8")
+    ytdlp_conf.write_text("--no-mtime\n", encoding="utf-8")
+    cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+
+    gdl = GalleryDlAdapter(rate_limit_seconds=0.0, config_dir=cfg_dir)
+    assert "--config" in gdl._config_args()
+    assert str(gdl_conf) in gdl._config_args()
+    assert "--cookies" in gdl._config_args()
+    assert str(cookies) in gdl._config_args()
+
+    ytdlp = YtDlpAdapter(rate_limit_seconds=0.0, config_dir=cfg_dir)
+    assert "--config-locations" in ytdlp._config_args()
+    assert str(ytdlp_conf) in ytdlp._config_args()
+    assert "--cookies" in ytdlp._config_args()
+    assert str(cookies) in ytdlp._config_args()
+
+
 def test_scheduler_polling_and_deduplication_on_resync(
     app_instance,
     db_session: Session,
