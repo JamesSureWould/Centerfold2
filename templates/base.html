@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}ArchiveVault — Media Catalog{% endblock %}</title>
+  <meta name="description" content="Self-hosted media aggregation, auto-downloading, and booru-style local gallery." />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            canvas: '#0a0c10',
+            surface: '#12161d',
+            elevated: '#181e27',
+            accent: '#f59e0b',
+          },
+        },
+      },
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <link rel="stylesheet" href="/static/app.css" />
+  {% block head %}{% endblock %}
+</head>
+<body class="min-h-screen bg-canvas text-zinc-100 flex flex-col">
+
+  <!-- Top Navigation -->
+  <header class="sticky top-0 z-40 border-b border-white/10 bg-canvas/90 backdrop-blur-md">
+    <div class="max-w-[1680px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-6">
+        <a href="/" class="flex items-center gap-2.5 group" id="nav-brand">
+          <span class="w-7 h-7 rounded-md bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2l2 2h8a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2V6z" />
+            </svg>
+          </span>
+          <span class="font-semibold tracking-tight text-zinc-100 text-sm sm:text-base">ArchiveVault</span>
+        </a>
+
+        <nav aria-label="Primary" class="flex items-center gap-1">
+          <a href="/" id="nav-gallery"
+             class="px-3 py-1.5 rounded-md text-sm font-medium transition-colors {% if active_nav == 'gallery' %}bg-white/10 text-white{% else %}text-zinc-400 hover:text-zinc-100 hover:bg-white/5{% endif %}">
+            Gallery
+          </a>
+          <a href="/discover" id="nav-discover"
+             class="px-3 py-1.5 rounded-md text-sm font-medium transition-colors {% if active_nav == 'discover' %}bg-white/10 text-white{% else %}text-zinc-400 hover:text-zinc-100 hover:bg-white/5{% endif %}">
+            Discover
+          </a>
+          <a href="/subscriptions" id="nav-subscriptions"
+             class="px-3 py-1.5 rounded-md text-sm font-medium transition-colors {% if active_nav == 'subscriptions' %}bg-white/10 text-white{% else %}text-zinc-400 hover:text-zinc-100 hover:bg-white/5{% endif %}">
+            Subscriptions &amp; Logs
+          </a>
+        </nav>
+      </div>
+
+      <!-- Compact live stats bar -->
+      <div x-data="headerStats()" x-init="load()" class="hidden md:flex items-center gap-4 text-xs text-zinc-400 font-mono">
+        <span class="flex items-center gap-1.5" title="Cataloged items">
+          <span class="text-zinc-200 font-medium" x-text="stats.total_media">0</span> items
+        </span>
+        <span class="text-white/15">|</span>
+        <span class="flex items-center gap-1.5" title="Tracked subjects">
+          <span class="text-zinc-200 font-medium" x-text="stats.total_subjects">0</span> subjects
+        </span>
+        <span class="text-white/15">|</span>
+        <span class="flex items-center gap-1.5" title="Active polling subscriptions">
+          <span class="w-1.5 h-1.5 rounded-full" :class="stats.active_subscriptions > 0 ? 'bg-emerald-400' : 'bg-zinc-600'"></span>
+          <span class="text-zinc-200 font-medium" x-text="stats.active_subscriptions">0</span> active
+        </span>
+        <span class="text-white/15">|</span>
+        <span x-text="formatBytes(stats.total_storage_bytes)">0 B</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main View -->
+  <main class="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-5">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Global Toast Notification -->
+  <div x-data="toastStore()" x-on:toast.window="show($event.detail)" x-cloak
+       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <template x-for="t in toasts" :key="t.id">
+      <div class="pointer-events-auto px-4 py-3 rounded-lg border shadow-xl text-sm flex items-start justify-between gap-3 backdrop-blur-md transition"
+           :class="t.type === 'error' ? 'bg-rose-950/90 border-rose-500/30 text-rose-100' : (t.type === 'success' ? 'bg-emerald-950/90 border-emerald-500/30 text-emerald-100' : 'bg-elevated/95 border-white/15 text-zinc-100')">
+        <span x-text="t.message"></span>
+        <button @click="dismiss(t.id)" class="text-xs opacity-60 hover:opacity-100">&times;</button>
+      </div>
+    </template>
+  </div>
+
+  <script>
+    function notify(message, type = 'info') {
+      window.dispatchEvent(new CustomEvent('toast', { detail: { message, type } }));
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0;
+      let val = Number(bytes);
+      while (val >= 1024 && i < units.length - 1) {
+        val /= 1024;
+        i++;
+      }
+      return `${val.toFixed(val >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+    }
+
+    function formatDuration(seconds) {
+      if (seconds === null || seconds === undefined) return '';
+      const s = Math.max(0, Math.round(Number(seconds)));
+      const mins = Math.floor(s / 60);
+      const rem = s % 60;
+      return `${mins}:${String(rem).padStart(2, '0')}`;
+    }
+
+    function formatTimestamp(iso) {
+      if (!iso) return 'Never';
+      const normalized = iso.endsWith('Z') ? iso : iso + 'Z';
+      const date = new Date(normalized);
+      if (Number.isNaN(date.getTime())) return iso;
+      return date.toLocaleString(undefined, {
+        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+      });
+    }
+
+    function headerStats() {
+      return {
+        stats: {
+          total_media: 0,
+          total_subjects: 0,
+          active_subscriptions: 0,
+          total_storage_bytes: 0,
+        },
+        async load() {
+          try {
+            const res = await fetch('/api/stats');
+            if (res.ok) this.stats = await res.json();
+          } catch (_) {}
+        },
+      };
+    }
+
+    function toastStore() {
+      return {
+        toasts: [],
+        show({ message, type = 'info' }) {
+          const id = Date.now() + Math.random();
+          this.toasts.push({ id, message, type });
+          setTimeout(() => this.dismiss(id), 4200);
+        },
+        dismiss(id) {
+          this.toasts = this.toasts.filter(t => t.id !== id);
+        },
+      };
+    }
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

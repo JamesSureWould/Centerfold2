@@ -1,0 +1,28 @@
+services:
+  archivevault:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: archivevault
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - ./data/media:/data/media
+      - ./data/db:/data/db
+    environment:
+      MEDIA_DIR: /data/media
+      DB_PATH: /data/db/catalog.db
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      POLL_TICK_SECONDS: ${POLL_TICK_SECONDS:-30}
+      ADAPTER_TIMEOUT_SECONDS: ${ADAPTER_TIMEOUT_SECONDS:-180}
+      RATE_LIMIT_SECONDS: ${RATE_LIMIT_SECONDS:-1.5}
+      MAX_DOWNLOADS_PER_SYNC: ${MAX_DOWNLOADS_PER_SYNC:-25}
+      ENABLE_MOCK_ADAPTER: ${ENABLE_MOCK_ADAPTER:-false}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

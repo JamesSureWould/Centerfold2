@@ -1,0 +1,840 @@
+{% extends "base.html" %}
+{% block title %}Gallery — ArchiveVault{% endblock %}
+
+{% block content %}
+<div x-data="galleryApp({{ initial_query | tojson }})" x-init="init()"
+     @keydown.window.escape="if (lightboxItem) closeLightbox()"
+     @keydown.window.arrow-right="if (lightboxItem && !isTyping($event)) nextLightbox()"
+     @keydown.window.arrow-left="if (lightboxItem && !isTyping($event)) prevLightbox()">
+
+  <!-- Search & Control Bar -->
+  <section class="mb-5 space-y-3">
+    <div class="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center">
+      <!-- Booru-style search input -->
+      <form @submit.prevent="submitSearch()" class="relative flex-1">
+        <label for="booru-search-input" class="sr-only">Booru-style search</label>
+        <div class="relative flex items-center">
+          <svg class="w-4 h-4 text-zinc-400 absolute left-3.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+          </svg>
+          <input
+            id="booru-search-input"
+            type="text"
+            x-model="query"
+            @input.debounce.200ms="updateSuggestions()"
+            @focus="showSuggestions = true"
+            @click.away="showSuggestions = false"
+            placeholder='Search subjects, +tag, -tag, type:image, type:video, source:gallery_dl'
+            class="w-full pl-10 pr-24 py-2.5 bg-surface border border-white/10 focus:border-amber-500/60 rounded-lg text-sm font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none transition"
+          />
+          <div class="absolute right-2 flex items-center gap-1">
+            <button type="button" x-show="query.length > 0" @click="clearSearch()"
+                    class="px-2 py-1 text-xs text-zinc-400 hover:text-white rounded">
+              Clear
+            </button>
+            <button type="submit" id="search-submit-btn"
+                    class="px-3 py-1 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs rounded-md transition">
+              Search
+            </button>
+          </div>
+        </div>
+
+        <!-- Tag & Subject Autocomplete Dropdown -->
+        <div x-show="showSuggestions && suggestions.length > 0" x-cloak
+             class="absolute left-0 right-0 mt-1.5 bg-elevated border border-white/15 rounded-lg shadow-2xl z-30 overflow-hidden max-h-64 overflow-y-auto">
+          <template x-for="s in suggestions" :key="s.kind + ':' + s.value">
+            <button type="button" @click="applySuggestion(s)"
+                    class="w-full px-3.5 py-2 text-left text-xs font-mono hover:bg-white/5 flex items-center justify-between gap-3 border-b border-white/5 last:border-b-0">
+              <span class="flex items-center gap-2">
+                <span class="px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wider"
+                      :class="s.kind === 'subject' ? 'bg-amber-500/15 text-amber-300' : 'bg-zinc-700/70 text-zinc-300'"
+                      x-text="s.kind"></span>
+                <span class="text-zinc-100" x-text="s.label"></span>
+              </span>
+              <span class="text-zinc-500" x-text="s.count + ' items'"></span>
+            </button>
+          </template>
+        </div>
+      </form>
+
+      <!-- Controls: Sort, Layout, Select Mode -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <select id="gallery-sort-select" x-model="sort" @change="page = 1; loadMedia()"
+                class="bg-surface border border-white/10 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-amber-500/60">
+          <option value="newest">Downloaded: Newest</option>
+          <option value="oldest">Downloaded: Oldest</option>
+          <option value="posted">Posted Date</option>
+          <option value="largest">File Size</option>
+          <option value="random">Shuffle</option>
+        </select>
+
+        <div class="inline-flex rounded-lg border border-white/10 bg-surface p-0.5">
+          <button type="button" @click="layout = 'masonry'"
+                  class="px-2.5 py-1.5 text-xs rounded-md transition"
+                  :class="layout === 'masonry' ? 'bg-white/10 text-white' : 'text-zinc-400 hover:text-zinc-200'">
+            Masonry
+          </button>
+          <button type="button" @click="layout = 'grid'"
+                  class="px-2.5 py-1.5 text-xs rounded-md transition"
+                  :class="layout === 'grid' ? 'bg-white/10 text-white' : 'text-zinc-400 hover:text-zinc-200'">
+            Grid
+          </button>
+        </div>
+
+        <button type="button" id="toggle-sidebar-btn" @click="showSidebar = !showSidebar"
+                class="px-3 py-2 text-xs rounded-lg border border-white/10 bg-surface text-zinc-300 hover:bg-white/5 transition">
+          <span x-text="showSidebar ? 'Hide Filters' : 'Subjects & Tags'"></span>
+        </button>
+
+        <button type="button" id="toggle-select-btn" @click="selectMode = !selectMode; if (!selectMode) selectedIds = []"
+                class="px-3 py-2 text-xs rounded-lg border transition"
+                :class="selectMode ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'border-white/10 bg-surface text-zinc-300 hover:bg-white/5'">
+          <span x-text="selectMode ? 'Done Selecting' : 'Bulk Edit'"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Quick Filter Chips -->
+    <div class="flex items-center justify-between gap-3 flex-wrap text-xs">
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <span class="text-zinc-500 mr-1">Quick syntax:</span>
+        <button type="button" @click="appendToken('type:image')" class="px-2 py-0.5 rounded bg-surface border border-white/10 hover:border-white/25 font-mono text-zinc-300">type:image</button>
+        <button type="button" @click="appendToken('type:video')" class="px-2 py-0.5 rounded bg-surface border border-white/10 hover:border-white/25 font-mono text-zinc-300">type:video</button>
+        <template x-for="adapter in adapters" :key="adapter.name">
+          <button type="button" @click="appendToken('source:' + adapter.name)"
+                  class="px-2 py-0.5 rounded bg-surface border border-white/10 hover:border-white/25 font-mono text-zinc-300"
+                  x-text="'source:' + adapter.name"></button>
+        </template>
+      </div>
+      <div class="text-zinc-400 font-mono">
+        <span x-text="total"></span> result<span x-show="total !== 1">s</span>
+        <span x-show="pages > 1" x-text="` · Page ${page}/${pages}`"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Workspace: Optional Sidebar + Media Grid -->
+  <div class="flex flex-col lg:flex-row gap-6 items-start">
+    <!-- Collapsible Subjects & Top Tags Rail -->
+    <aside x-show="showSidebar" x-cloak class="w-full lg:w-64 shrink-0 space-y-5 bg-surface border border-white/10 rounded-xl p-4">
+      <div>
+        <div class="flex items-center justify-between mb-2.5">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Subjects</h2>
+          <span class="text-[11px] font-mono text-zinc-500" x-text="subjects.length"></span>
+        </div>
+        <div class="space-y-1 max-h-56 overflow-y-auto pr-1">
+          <template x-if="subjects.length === 0">
+            <p class="text-xs text-zinc-500">No subjects yet.</p>
+          </template>
+          <template x-for="subj in subjects" :key="subj.id">
+            <button type="button" @click="filterBySubject(subj)"
+                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs hover:bg-white/5 text-left transition">
+              <span class="truncate text-zinc-200" x-text="subj.name"></span>
+              <span class="font-mono text-zinc-500 ml-2" x-text="subj.media_count"></span>
+            </button>
+          </template>
+        </div>
+      </div>
+
+      <div class="border-t border-white/10 pt-4">
+        <div class="flex items-center justify-between mb-2.5">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Top Tags</h2>
+          <span class="text-[11px] font-mono text-zinc-500" x-text="topTags.length"></span>
+        </div>
+        <div class="flex flex-wrap gap-1.5 max-h-72 overflow-y-auto">
+          <template x-if="topTags.length === 0">
+            <p class="text-xs text-zinc-500">No tags yet.</p>
+          </template>
+          <template x-for="tag in topTags" :key="tag.id">
+            <div class="inline-flex items-center rounded bg-elevated border border-white/10 text-[11px] font-mono overflow-hidden">
+              <button type="button" @click="appendToken('+' + tag.name)" title="Require tag"
+                      class="px-2 py-0.5 text-zinc-300 hover:text-amber-300 hover:bg-white/5 transition">
+                <span x-text="tag.name"></span>
+                <span class="text-zinc-500 ml-1" x-text="tag.count"></span>
+              </button>
+              <button type="button" @click="appendToken('-' + tag.name)" title="Exclude tag"
+                      class="px-1.5 py-0.5 border-l border-white/10 text-zinc-500 hover:text-rose-400 hover:bg-white/5">
+                &minus;
+              </button>
+            </div>
+          </template>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Gallery Content Area -->
+    <div class="flex-1 w-full min-w-0">
+      <!-- Loading Skeleton -->
+      <div x-show="loading" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4">
+        <template x-for="n in 8" :key="n">
+          <div class="aspect-[4/3] rounded-xl bg-surface border border-white/5 animate-pulse"></div>
+        </template>
+      </div>
+
+      <!-- Empty State -->
+      <div x-show="!loading && items.length === 0" x-cloak
+           class="bg-surface border border-white/10 rounded-xl p-12 text-center">
+        <div class="w-12 h-12 rounded-full bg-white/5 border border-white/10 mx-auto flex items-center justify-center text-zinc-400 mb-4">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3 19.5h18A1.5 1.5 0 0022.5 18V6A1.5 1.5 0 0021 4.5H3A1.5 1.5 0 001.5 6v12A1.5 1.5 0 003 19.5z" />
+          </svg>
+        </div>
+        <h1 class="text-base font-semibold text-zinc-100 mb-1">No media items matched</h1>
+        <p class="text-sm text-zinc-400 mb-5 max-w-md mx-auto">
+          <span x-show="query">Try broadening your booru search query or clearing filters.</span>
+          <span x-show="!query">Start by searching sources or pasting a profile URL in Discover, or add an auto-polled Subscription.</span>
+        </p>
+        <div class="flex items-center justify-center gap-3">
+          <button x-show="query" @click="clearSearch()" class="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-sm text-white">
+            Reset Search
+          </button>
+          <a href="/discover" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm">
+            Go to Discover
+          </a>
+        </div>
+      </div>
+
+      <!-- Masonry / Grid Cards -->
+      <div x-show="!loading && items.length > 0" x-cloak
+           :class="layout === 'masonry' ? 'masonry-grid' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4'">
+        <template x-for="(item, idx) in items" :key="item.id">
+          <article
+            :class="[
+              layout === 'masonry' ? 'masonry-item' : '',
+              isSelected(item.id) ? 'ring-2 ring-amber-400 border-amber-400/50' : 'border-white/10 hover:border-white/25'
+            ]"
+            class="group relative bg-surface border rounded-xl overflow-hidden transition-colors cursor-pointer"
+            @click="handleCardClick(item, $event)"
+            @mouseenter="startVideoPreview($el, item)"
+            @mouseleave="stopVideoPreview($el, item)"
+          >
+            <!-- Media Preview Container -->
+            <div class="relative bg-black/50 overflow-hidden"
+                 :class="layout === 'grid' ? 'aspect-[4/3]' : ''">
+              <img
+                :src="item.thumb_url"
+                :alt="item.title || ('Media #' + item.id)"
+                loading="lazy"
+                class="w-full block object-cover transition duration-300 group-hover:scale-[1.02]"
+                :class="layout === 'grid' ? 'h-full' : 'h-auto max-h-[540px]'"
+              />
+
+              <!-- Hover-to-preview video overlay -->
+              <template x-if="item.media_type === 'video'">
+                <video
+                  muted
+                  loop
+                  playsinline
+                  preload="none"
+                  :data-src="item.media_url"
+                  class="preview-video absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-200 pointer-events-none"
+                ></video>
+              </template>
+
+              <!-- Selection Checkbox -->
+              <button
+                type="button"
+                @click.stop="toggleSelect(item.id)"
+                aria-label="Select item"
+                class="absolute top-2.5 left-2.5 z-10 w-6 h-6 rounded-md border flex items-center justify-center transition"
+                :class="isSelected(item.id)
+                  ? 'bg-amber-500 border-amber-400 text-zinc-950 opacity-100'
+                  : (selectMode ? 'bg-black/65 border-white/40 text-transparent opacity-100' : 'bg-black/60 border-white/30 text-transparent opacity-0 group-hover:opacity-100')"
+              >
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              </button>
+
+              <!-- Video badge & duration -->
+              <div x-show="item.media_type === 'video'"
+                   class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/15 text-[11px] font-mono text-sky-300 flex items-center gap-1">
+                <svg class="w-3 h-3 fill-current" viewBox="0 0 20 20"><path d="M6.5 5.5v9l8-4.5-8-4.5z"/></svg>
+                <span x-text="formatDuration(item.duration) || 'VIDEO'"></span>
+              </div>
+
+              <!-- Hover Bottom Scrim -->
+              <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-3 pt-8 opacity-0 group-hover:opacity-100 transition-opacity">
+                <p class="text-xs font-medium text-white truncate" x-text="item.title || ('Item #' + item.id)"></p>
+                <div class="flex items-center justify-between gap-2 mt-1 text-[11px] text-zinc-300 font-mono">
+                  <span class="truncate" x-text="item.subject ? item.subject.name : item.source_name"></span>
+                  <span x-show="item.width && item.height" x-text="`${item.width}×${item.height}`"></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Compact Footer Strip -->
+            <div class="px-3 py-2 flex items-center justify-between gap-2 border-t border-white/5 text-[11px]">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <template x-if="item.subject">
+                  <button type="button" @click.stop="filterBySubject(item.subject)"
+                          class="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 font-medium truncate max-w-[120px]"
+                          x-text="item.subject.name"></button>
+                </template>
+                <span class="text-zinc-500 font-mono truncate" x-text="item.tags.slice(0, 2).map(t => '#' + t).join(' ')"></span>
+              </div>
+              <span class="text-zinc-500 font-mono shrink-0" x-text="item.source_name"></span>
+            </div>
+          </article>
+        </template>
+      </div>
+
+      <!-- Pagination -->
+      <div x-show="pages > 1" x-cloak class="mt-8 flex items-center justify-center gap-2">
+        <button type="button" :disabled="page <= 1" @click="goToPage(page - 1)"
+                class="px-3.5 py-1.5 rounded-lg bg-surface border border-white/10 text-xs text-zinc-200 disabled:opacity-40 hover:bg-white/5">
+          &larr; Previous
+        </button>
+        <span class="px-3 py-1.5 text-xs font-mono text-zinc-400" x-text="`Page ${page} of ${pages}`"></span>
+        <button type="button" :disabled="page >= pages" @click="goToPage(page + 1)"
+                class="px-3.5 py-1.5 rounded-lg bg-surface border border-white/10 text-xs text-zinc-200 disabled:opacity-40 hover:bg-white/5">
+          Next &rarr;
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sticky Bulk Action Bar -->
+  <div x-show="selectedIds.length > 0" x-cloak
+       class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-4xl bg-elevated/95 backdrop-blur-md border border-amber-500/30 rounded-xl shadow-2xl p-3.5">
+    <div class="flex flex-col md:flex-row md:items-center gap-3">
+      <div class="flex items-center gap-2.5 shrink-0">
+        <span class="px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-300 font-mono text-xs font-semibold"
+              x-text="selectedIds.length + ' selected'"></span>
+        <button type="button" @click="selectAllOnPage()" class="text-xs text-zinc-300 hover:text-white underline">All on page</button>
+        <button type="button" @click="selectedIds = []" class="text-xs text-zinc-400 hover:text-white">Clear</button>
+      </div>
+
+      <div class="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <input type="text" x-model="bulkAddTags" placeholder="+ Add tags (space/comma separated)"
+               class="px-3 py-1.5 rounded-lg bg-surface border border-white/10 text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500/60" />
+        <input type="text" x-model="bulkRemoveTags" placeholder="- Remove tags (space/comma separated)"
+               class="px-3 py-1.5 rounded-lg bg-surface border border-white/10 text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500/60" />
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" @click="applyBulkTags()"
+                class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs transition">
+          Apply Tags
+        </button>
+        <button type="button" @click="bulkDeleteSelected()"
+                class="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-medium transition">
+          Delete
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div x-show="lightboxItem" x-cloak
+       class="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+       @click.self="closeLightbox()">
+    <template x-if="lightboxItem">
+      <div class="bg-surface border border-white/15 rounded-2xl max-w-6xl w-full max-h-[92vh] overflow-hidden flex flex-col lg:flex-row shadow-2xl">
+        <!-- Media Stage -->
+        <div class="relative flex-1 bg-black flex items-center justify-center min-h-[320px] lg:min-h-[600px] overflow-hidden">
+          <template x-if="lightboxItem.media_type === 'image'">
+            <img :src="lightboxItem.media_url" :alt="lightboxItem.title || 'Full resolution media'"
+                 class="max-w-full max-h-[85vh] object-contain" />
+          </template>
+          <template x-if="lightboxItem.media_type === 'video'">
+            <video :src="lightboxItem.media_url" controls autoplay loop playsinline
+                   class="max-w-full max-h-[85vh] outline-none"></video>
+          </template>
+
+          <!-- Prev/Next Navigation -->
+          <button type="button" @click="prevLightbox()" x-show="lightboxIndex > 0"
+                  class="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/85 border border-white/15 text-white flex items-center justify-center transition"
+                  aria-label="Previous item">
+            &larr;
+          </button>
+          <button type="button" @click="nextLightbox()" x-show="lightboxIndex < items.length - 1"
+                  class="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/85 border border-white/15 text-white flex items-center justify-center transition"
+                  aria-label="Next item">
+            &rarr;
+          </button>
+        </div>
+
+        <!-- Metadata & Editing Inspector -->
+        <aside class="w-full lg:w-96 bg-surface border-t lg:border-t-0 lg:border-l border-white/10 p-5 flex flex-col gap-4 overflow-y-auto max-h-[45vh] lg:max-h-[92vh]">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <h2 class="text-sm font-semibold text-white break-words" x-text="lightboxItem.title || ('Media #' + lightboxItem.id)"></h2>
+              <div class="mt-1 flex items-center gap-2 flex-wrap text-xs">
+                <span class="px-2 py-0.5 rounded bg-elevated border border-white/10 font-mono text-zinc-300" x-text="lightboxItem.source_name"></span>
+                <span class="px-2 py-0.5 rounded bg-elevated border border-white/10 font-mono uppercase text-[10px]"
+                      :class="lightboxItem.media_type === 'video' ? 'text-sky-300' : 'text-emerald-300'"
+                      x-text="lightboxItem.media_type"></span>
+              </div>
+            </div>
+            <button type="button" @click="closeLightbox()" aria-label="Close lightbox"
+                    class="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 flex items-center justify-center shrink-0">
+              &times;
+            </button>
+          </div>
+
+          <!-- Subject Link & Assignment -->
+          <div class="space-y-1.5">
+            <span class="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">Subject</span>
+            <div class="flex items-center gap-2">
+              <template x-if="lightboxItem.subject">
+                <button type="button" @click="filterBySubject(lightboxItem.subject); closeLightbox()"
+                        class="px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-xs font-medium transition">
+                  <span x-text="lightboxItem.subject.name"></span> &rarr;
+                </button>
+              </template>
+              <template x-if="!lightboxItem.subject">
+                <span class="text-xs text-zinc-500">Unassigned</span>
+              </template>
+            </div>
+            <div class="flex gap-1.5 pt-1">
+              <input type="text" x-model="lightboxSubjectInput" list="subjects-datalist"
+                     placeholder="Assign or create subject..."
+                     class="flex-1 px-2.5 py-1.5 rounded-md bg-elevated border border-white/10 text-xs text-zinc-100 focus:outline-none focus:border-amber-500/60" />
+              <button type="button" @click="saveLightboxSubject()"
+                      class="px-2.5 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs text-zinc-100">
+                Save
+              </button>
+            </div>
+            <datalist id="subjects-datalist">
+              <template x-for="s in subjects" :key="s.id">
+                <option :value="s.name"></option>
+              </template>
+            </datalist>
+          </div>
+
+          <!-- Original Source Link -->
+          <div x-show="lightboxItem.source_url" class="space-y-1">
+            <span class="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">Original Source</span>
+            <a :href="lightboxItem.source_url" target="_blank" rel="noopener noreferrer"
+               class="block text-xs font-mono text-amber-400 hover:text-amber-300 break-all underline decoration-amber-500/40">
+              <span x-text="lightboxItem.source_url"></span>
+            </a>
+          </div>
+
+          <!-- Editable Tags -->
+          <div class="space-y-2">
+            <span class="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">Tags</span>
+            <div class="flex flex-wrap gap-1.5">
+              <template x-if="lightboxItem.tags.length === 0">
+                <span class="text-xs text-zinc-500">No tags attached</span>
+              </template>
+              <template x-for="tag in lightboxItem.tags" :key="tag">
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-elevated border border-white/10 text-xs font-mono text-zinc-200">
+                  <button type="button" @click="appendToken('+' + tag); closeLightbox()" class="hover:text-amber-300" x-text="'#' + tag"></button>
+                  <button type="button" @click="removeSingleTag(tag)" class="text-zinc-500 hover:text-rose-400 ml-0.5">&times;</button>
+                </span>
+              </template>
+            </div>
+            <form @submit.prevent="addSingleTags()" class="flex gap-1.5">
+              <input type="text" x-model="lightboxTagInput" placeholder="Add tag(s)..."
+                     class="flex-1 px-2.5 py-1.5 rounded-md bg-elevated border border-white/10 text-xs font-mono text-zinc-100 focus:outline-none focus:border-amber-500/60" />
+              <button type="submit" class="px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs">
+                Add
+              </button>
+            </form>
+          </div>
+
+          <!-- Technical Details -->
+          <dl class="grid grid-cols-2 gap-x-3 gap-y-2 text-xs border-t border-white/10 pt-3 font-mono">
+            <div>
+              <dt class="text-zinc-500 text-[10px] uppercase">Dimensions</dt>
+              <dd class="text-zinc-200" x-text="lightboxItem.width ? `${lightboxItem.width} × ${lightboxItem.height}` : '—'"></dd>
+            </div>
+            <div>
+              <dt class="text-zinc-500 text-[10px] uppercase">File Size</dt>
+              <dd class="text-zinc-200" x-text="formatBytes(lightboxItem.file_size)"></dd>
+            </div>
+            <div x-show="lightboxItem.duration">
+              <dt class="text-zinc-500 text-[10px] uppercase">Duration</dt>
+              <dd class="text-zinc-200" x-text="formatDuration(lightboxItem.duration)"></dd>
+            </div>
+            <div>
+              <dt class="text-zinc-500 text-[10px] uppercase">Post ID</dt>
+              <dd class="text-zinc-200 truncate" x-text="lightboxItem.post_id || '—'"></dd>
+            </div>
+            <div>
+              <dt class="text-zinc-500 text-[10px] uppercase">Posted</dt>
+              <dd class="text-zinc-200" x-text="formatTimestamp(lightboxItem.posted_at)"></dd>
+            </div>
+            <div>
+              <dt class="text-zinc-500 text-[10px] uppercase">Downloaded</dt>
+              <dd class="text-zinc-200" x-text="formatTimestamp(lightboxItem.downloaded_at)"></dd>
+            </div>
+            <div class="col-span-2">
+              <dt class="text-zinc-500 text-[10px] uppercase">SHA-256</dt>
+              <dd class="text-zinc-400 truncate" :title="lightboxItem.sha256_hash" x-text="lightboxItem.sha256_hash.slice(0, 24) + '…'"></dd>
+            </div>
+          </dl>
+
+          <!-- Actions -->
+          <div class="mt-auto pt-3 border-t border-white/10 flex items-center justify-between gap-2">
+            <a :href="lightboxItem.media_url" download
+               class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs text-zinc-100 font-medium">
+              Download File
+            </a>
+            <button type="button" @click="deleteLightboxItem()"
+                    class="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-medium">
+              <span x-text="confirmDelete ? 'Confirm Permanent Delete' : 'Delete Item'"></span>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </template>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function galleryApp(initialQuery) {
+  return {
+    query: initialQuery || '',
+    sort: 'newest',
+    layout: 'masonry',
+    page: 1,
+    pageSize: 36,
+    pages: 1,
+    total: 0,
+    loading: true,
+    items: [],
+    subjects: [],
+    topTags: [],
+    adapters: [],
+    showSidebar: false,
+    showSuggestions: false,
+    suggestions: [],
+
+    selectMode: false,
+    selectedIds: [],
+    bulkAddTags: '',
+    bulkRemoveTags: '',
+
+    lightboxItem: null,
+    lightboxIndex: -1,
+    lightboxTagInput: '',
+    lightboxSubjectInput: '',
+    confirmDelete: false,
+
+    async init() {
+      await Promise.all([
+        this.loadAdapters(),
+        this.loadSubjects(),
+        this.loadTopTags(),
+        this.loadMedia(),
+      ]);
+    },
+
+    async loadAdapters() {
+      const res = await fetch('/api/adapters');
+      if (res.ok) this.adapters = await res.json();
+    },
+
+    async loadSubjects() {
+      const res = await fetch('/api/subjects');
+      if (res.ok) this.subjects = await res.json();
+    },
+
+    async loadTopTags() {
+      const res = await fetch('/api/tags?limit=60');
+      if (res.ok) this.topTags = await res.json();
+    },
+
+    async loadMedia() {
+      this.loading = true;
+      try {
+        const params = new URLSearchParams({
+          q: this.query,
+          sort: this.sort,
+          page: String(this.page),
+          page_size: String(this.pageSize),
+        });
+        const res = await fetch(`/api/media?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          this.items = data.items;
+          this.total = data.total;
+          this.pages = data.pages;
+          this.page = data.page;
+        }
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    submitSearch() {
+      this.showSuggestions = false;
+      this.page = 1;
+      const url = this.query ? `/?q=${encodeURIComponent(this.query)}` : '/';
+      window.history.replaceState({}, '', url);
+      this.loadMedia();
+    },
+
+    clearSearch() {
+      this.query = '';
+      this.submitSearch();
+    },
+
+    appendToken(token) {
+      const parts = this.query.trim() ? this.query.trim().split(/\s+/) : [];
+      if (!parts.includes(token)) {
+        parts.push(token);
+      }
+      this.query = parts.join(' ');
+      this.submitSearch();
+    },
+
+    filterBySubject(subj) {
+      const token = subj.name.includes(' ') ? `subject:"${subj.name}"` : `subject:${subj.slug}`;
+      this.query = token;
+      this.submitSearch();
+    },
+
+    updateSuggestions() {
+      const parts = this.query.split(/\s+/);
+      const current = (parts[parts.length - 1] || '').toLowerCase();
+      const rawPrefix = current.replace(/^[+-]/, '');
+      if (rawPrefix.length < 1) {
+        this.suggestions = [];
+        return;
+      }
+      const list = [];
+      for (const s of this.subjects) {
+        if (s.name.toLowerCase().includes(rawPrefix) || s.slug.includes(rawPrefix)) {
+          list.push({
+            kind: 'subject',
+            label: s.name,
+            value: s.name.includes(' ') ? `subject:"${s.name}"` : `subject:${s.slug}`,
+            count: s.media_count,
+          });
+        }
+      }
+      const sign = current.startsWith('-') ? '-' : '+';
+      for (const t of this.topTags) {
+        if (t.name.includes(rawPrefix)) {
+          list.push({
+            kind: 'tag',
+            label: sign + t.name,
+            value: sign + t.name,
+            count: t.count,
+          });
+        }
+      }
+      this.suggestions = list.slice(0, 10);
+      this.showSuggestions = this.suggestions.length > 0;
+    },
+
+    applySuggestion(s) {
+      const parts = this.query.split(/\s+/);
+      parts[parts.length - 1] = s.value;
+      this.query = parts.join(' ') + ' ';
+      this.showSuggestions = false;
+      this.submitSearch();
+    },
+
+    goToPage(p) {
+      this.page = p;
+      this.loadMedia();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+
+    isSelected(id) {
+      return this.selectedIds.includes(id);
+    },
+
+    toggleSelect(id) {
+      if (this.isSelected(id)) {
+        this.selectedIds = this.selectedIds.filter(x => x !== id);
+      } else {
+        this.selectedIds = [...this.selectedIds, id];
+      }
+    },
+
+    selectAllOnPage() {
+      this.selectedIds = this.items.map(i => i.id);
+    },
+
+    handleCardClick(item, event) {
+      if (this.selectMode || event.shiftKey || event.metaKey || event.ctrlKey) {
+        this.toggleSelect(item.id);
+        return;
+      }
+      this.openLightbox(item);
+    },
+
+    startVideoPreview(el, item) {
+      if (item.media_type !== 'video') return;
+      const vid = el.querySelector('video.preview-video');
+      if (!vid) return;
+      if (!vid.src && vid.dataset.src) {
+        vid.src = vid.dataset.src;
+      }
+      vid.classList.remove('opacity-0');
+      vid.classList.add('opacity-100');
+      vid.play().catch(() => {});
+    },
+
+    stopVideoPreview(el, item) {
+      if (item.media_type !== 'video') return;
+      const vid = el.querySelector('video.preview-video');
+      if (!vid) return;
+      vid.pause();
+      vid.currentTime = 0;
+      vid.classList.remove('opacity-100');
+      vid.classList.add('opacity-0');
+    },
+
+    openLightbox(item) {
+      this.lightboxIndex = this.items.findIndex(i => i.id === item.id);
+      this.lightboxItem = { ...item, tags: [...item.tags] };
+      this.lightboxTagInput = '';
+      this.lightboxSubjectInput = item.subject ? item.subject.name : '';
+      this.confirmDelete = false;
+    },
+
+    closeLightbox() {
+      this.lightboxItem = null;
+      this.lightboxIndex = -1;
+      this.confirmDelete = false;
+    },
+
+    nextLightbox() {
+      if (this.lightboxIndex < this.items.length - 1) {
+        this.openLightbox(this.items[this.lightboxIndex + 1]);
+      }
+    },
+
+    prevLightbox() {
+      if (this.lightboxIndex > 0) {
+        this.openLightbox(this.items[this.lightboxIndex - 1]);
+      }
+    },
+
+    isTyping(ev) {
+      const tag = ev.target && ev.target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    },
+
+    splitTags(str) {
+      return str.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+    },
+
+    async addSingleTags() {
+      const tags = this.splitTags(this.lightboxTagInput);
+      if (!tags.length || !this.lightboxItem) return;
+      const res = await fetch(`/api/media/${this.lightboxItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ add_tags: tags }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        this.syncUpdatedItem(updated);
+        this.lightboxTagInput = '';
+        this.loadTopTags();
+        notify('Tags added', 'success');
+      }
+    },
+
+    async removeSingleTag(tag) {
+      if (!this.lightboxItem) return;
+      const res = await fetch(`/api/media/${this.lightboxItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ remove_tags: [tag] }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        this.syncUpdatedItem(updated);
+        this.loadTopTags();
+      }
+    },
+
+    async saveLightboxSubject() {
+      if (!this.lightboxItem) return;
+      const name = this.lightboxSubjectInput.trim();
+      const body = name ? { subject_name: name } : { clear_subject: true };
+      const res = await fetch(`/api/media/${this.lightboxItem.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        this.syncUpdatedItem(updated);
+        this.loadSubjects();
+        notify('Subject updated', 'success');
+      }
+    },
+
+    syncUpdatedItem(updated) {
+      this.lightboxItem = updated;
+      const idx = this.items.findIndex(i => i.id === updated.id);
+      if (idx >= 0) this.items.splice(idx, 1, updated);
+    },
+
+    async deleteLightboxItem() {
+      if (!this.lightboxItem) return;
+      if (!this.confirmDelete) {
+        this.confirmDelete = true;
+        return;
+      }
+      const id = this.lightboxItem.id;
+      const res = await fetch(`/api/media/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        this.items = this.items.filter(i => i.id !== id);
+        this.selectedIds = this.selectedIds.filter(x => x !== id);
+        this.total = Math.max(0, this.total - 1);
+        this.closeLightbox();
+        notify('Item deleted from catalog and disk', 'success');
+      } else {
+        notify('Failed to delete item', 'error');
+      }
+    },
+
+    async applyBulkTags() {
+      const add_tags = this.splitTags(this.bulkAddTags);
+      const remove_tags = this.splitTags(this.bulkRemoveTags);
+      if (!add_tags.length && !remove_tags.length) {
+        notify('Enter at least one tag to add or remove', 'error');
+        return;
+      }
+      const res = await fetch('/api/media/bulk-tags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          media_ids: this.selectedIds,
+          add_tags,
+          remove_tags,
+        }),
+      });
+      if (res.ok) {
+        this.bulkAddTags = '';
+        this.bulkRemoveTags = '';
+        notify(`Updated tags on ${this.selectedIds.length} item(s)`, 'success');
+        await Promise.all([this.loadMedia(), this.loadTopTags()]);
+      } else {
+        notify('Bulk tag update failed', 'error');
+      }
+    },
+
+    async bulkDeleteSelected() {
+      if (!confirm(`Permanently delete ${this.selectedIds.length} item(s) from database and disk?`)) {
+        return;
+      }
+      const res = await fetch('/api/media/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ media_ids: this.selectedIds }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        this.selectedIds = [];
+        notify(`Deleted ${data.deleted} item(s)`, 'success');
+        await this.loadMedia();
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

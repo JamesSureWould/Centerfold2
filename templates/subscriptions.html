@@ -1,0 +1,392 @@
+{% extends "base.html" %}
+{% block title %}Subscriptions &amp; Logs — ArchiveVault{% endblock %}
+
+{% block content %}
+<div x-data="subscriptionsApp()" x-init="init()" class="space-y-8">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-semibold tracking-tight text-white">Subscriptions &amp; Auto-Watcher</h1>
+      <p class="text-sm text-zinc-400 mt-0.5">Track creator profiles or search queries on automatic intervals and inspect sync outcomes.</p>
+    </div>
+    <button type="button" id="open-add-sub-btn" @click="openCreateModal()"
+            class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm self-start sm:self-auto transition">
+      + Add Subscription
+    </button>
+  </div>
+
+  <!-- Subscriptions List -->
+  <section class="bg-surface border border-white/10 rounded-xl overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+      <h2 class="text-sm font-semibold text-zinc-200">Tracked Feeds (<span class="font-mono" x-text="subscriptions.length"></span>)</h2>
+      <button type="button" @click="loadAll()" class="text-xs text-zinc-400 hover:text-zinc-100">Refresh</button>
+    </div>
+
+    <template x-if="subscriptions.length === 0">
+      <div class="p-10 text-center text-sm text-zinc-400">
+        No subscriptions configured yet. Click <span class="text-amber-400 font-medium">+ Add Subscription</span> to start auto-polling a creator or query.
+      </div>
+    </template>
+
+    <div x-show="subscriptions.length > 0" class="divide-y divide-white/5">
+      <template x-for="sub in subscriptions" :key="sub.id">
+        <div class="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-white/[0.02] transition">
+          <div class="space-y-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="w-2 h-2 rounded-full shrink-0"
+                    :class="sub.active ? 'bg-emerald-400' : 'bg-zinc-600'"></span>
+              <template x-if="sub.subject">
+                <a :href="'/?q=' + encodeURIComponent('subject:' + sub.subject.slug)"
+                   class="text-sm font-semibold text-amber-300 hover:text-amber-200"
+                   x-text="sub.subject.name"></a>
+              </template>
+              <template x-if="!sub.subject">
+                <span class="text-sm font-semibold text-zinc-300">Unassigned Subject</span>
+              </template>
+              <span class="px-2 py-0.5 rounded bg-elevated border border-white/10 font-mono text-[11px] text-zinc-300"
+                    x-text="sub.adapter_name"></span>
+              <span class="text-xs font-mono text-zinc-500" x-text="`Every ${sub.interval_minutes}m`"></span>
+              <span x-show="!sub.active" class="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 text-[10px] uppercase">Paused</span>
+            </div>
+
+            <p class="text-xs font-mono text-zinc-300 break-all" x-text="sub.target_url_or_query"></p>
+
+            <div class="flex items-center gap-3 flex-wrap text-[11px] text-zinc-500 font-mono">
+              <span>Last checked: <span class="text-zinc-300" x-text="formatTimestamp(sub.last_checked_at)"></span></span>
+              <template x-if="sub.last_job_status">
+                <span class="px-1.5 py-0.5 rounded uppercase text-[10px]"
+                      :class="statusBadgeClass(sub.last_job_status)"
+                      x-text="'Last: ' + sub.last_job_status"></span>
+              </template>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0 flex-wrap">
+            <button type="button" @click="runNow(sub)" :disabled="sub.is_running || runningIds.includes(sub.id)"
+                    class="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 disabled:opacity-50 text-xs font-medium transition">
+              <span x-text="(sub.is_running || runningIds.includes(sub.id)) ? 'Syncing...' : 'Run Now'"></span>
+            </button>
+            <button type="button" @click="toggleActive(sub)"
+                    class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-zinc-200 transition"
+                    x-text="sub.active ? 'Pause' : 'Resume'"></button>
+            <button type="button" @click="openEditModal(sub)"
+                    class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-zinc-300 transition">
+              Edit
+            </button>
+            <button type="button" @click="deleteSub(sub)"
+                    class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs text-rose-300 transition">
+              Delete
+            </button>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- Live Job Logs -->
+  <section class="bg-surface border border-white/10 rounded-xl overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <h2 class="text-sm font-semibold text-zinc-200">Job Logs</h2>
+        <div class="inline-flex rounded-lg border border-white/10 bg-canvas p-0.5 text-xs">
+          <template x-for="st in ['', 'running', 'success', 'partial', 'error']" :key="st">
+            <button type="button" @click="logStatusFilter = st; loadLogs()"
+                    class="px-2.5 py-1 rounded-md capitalize transition"
+                    :class="logStatusFilter === st ? 'bg-white/10 text-white' : 'text-zinc-400 hover:text-zinc-200'"
+                    x-text="st || 'All'"></button>
+          </template>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3 text-xs">
+        <label class="inline-flex items-center gap-1.5 text-zinc-400 cursor-pointer">
+          <input type="checkbox" x-model="autoRefresh" @change="toggleAutoRefresh()" class="accent-amber-500" />
+          <span>Live refresh (4s)</span>
+        </label>
+        <button type="button" @click="clearLogs()" class="text-zinc-400 hover:text-rose-300">Clear Finished</button>
+      </div>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="bg-canvas/70 text-zinc-400 uppercase text-[10px] tracking-wider border-b border-white/10">
+          <tr>
+            <th class="px-4 py-2.5">Status</th>
+            <th class="px-4 py-2.5">Adapter / Type</th>
+            <th class="px-4 py-2.5">Target</th>
+            <th class="px-4 py-2.5">Counts</th>
+            <th class="px-4 py-2.5">Message</th>
+            <th class="px-4 py-2.5 text-right">Started</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-white/5 font-mono">
+          <template x-if="logs.length === 0">
+            <tr>
+              <td colspan="6" class="px-4 py-8 text-center text-zinc-500 font-sans">No job logs recorded yet.</td>
+            </tr>
+          </template>
+          <template x-for="log in logs" :key="log.id">
+            <tr class="hover:bg-white/[0.02]">
+              <td class="px-4 py-2.5 whitespace-nowrap">
+                <span class="px-2 py-0.5 rounded uppercase text-[10px] font-semibold"
+                      :class="statusBadgeClass(log.status)"
+                      x-text="log.status"></span>
+              </td>
+              <td class="px-4 py-2.5 whitespace-nowrap">
+                <div class="text-zinc-200" x-text="log.adapter_name"></div>
+                <div class="text-[10px] text-zinc-500" x-text="log.job_type"></div>
+              </td>
+              <td class="px-4 py-2.5 max-w-xs truncate text-zinc-300" :title="log.target" x-text="log.target"></td>
+              <td class="px-4 py-2.5 whitespace-nowrap text-zinc-300">
+                <span class="text-emerald-300" x-text="'+' + log.items_downloaded"></span>
+                <span class="text-zinc-500"> / </span>
+                <span class="text-zinc-400" x-text="log.items_skipped + ' dup'"></span>
+                <span class="text-zinc-500" x-text="` (${log.items_found} found)`"></span>
+              </td>
+              <td class="px-4 py-2.5 max-w-md text-zinc-400 font-sans break-words" x-text="log.message || '—'"></td>
+              <td class="px-4 py-2.5 whitespace-nowrap text-right text-zinc-400" x-text="formatTimestamp(log.started_at)"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Create / Edit Subscription Modal -->
+  <div x-show="modalOpen" x-cloak
+       class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+       @click.self="modalOpen = false">
+    <div class="bg-surface border border-white/15 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-semibold text-white" x-text="editingId ? 'Edit Subscription' : 'New Subscription'"></h2>
+        <button type="button" @click="modalOpen = false" class="text-zinc-400 hover:text-white text-lg">&times;</button>
+      </div>
+
+      <form @submit.prevent="saveModal()" class="space-y-3.5">
+        <div>
+          <label for="sub-subject-input" class="block text-xs text-zinc-400 mb-1">Subject (existing or create new)</label>
+          <input id="sub-subject-input" type="text" x-model="form.subject_name" list="sub-subjects-list"
+                 placeholder="e.g. Artist Name or Channel"
+                 class="w-full px-3 py-2 rounded-lg bg-canvas border border-white/10 text-sm text-zinc-100 focus:outline-none focus:border-amber-500/60" />
+          <datalist id="sub-subjects-list">
+            <template x-for="s in subjects" :key="s.id">
+              <option :value="s.name"></option>
+            </template>
+          </datalist>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="sub-adapter-select" class="block text-xs text-zinc-400 mb-1">Adapter</label>
+            <select id="sub-adapter-select" x-model="form.adapter_name" required
+                    class="w-full px-3 py-2 rounded-lg bg-canvas border border-white/10 text-sm font-mono text-zinc-100">
+              <template x-for="a in adapters" :key="a.name">
+                <option :value="a.name" x-text="a.display_name"></option>
+              </template>
+            </select>
+          </div>
+          <div>
+            <label for="sub-interval-input" class="block text-xs text-zinc-400 mb-1">Poll Interval (minutes)</label>
+            <input id="sub-interval-input" type="number" min="1" max="10080" x-model.number="form.interval_minutes" required
+                   class="w-full px-3 py-2 rounded-lg bg-canvas border border-white/10 text-sm font-mono text-zinc-100" />
+          </div>
+        </div>
+
+        <div>
+          <label for="sub-target-input" class="block text-xs text-zinc-400 mb-1">Profile URL or Search Query</label>
+          <input id="sub-target-input" type="text" x-model="form.target_url_or_query" required
+                 placeholder="https://example.com/user/posts or search query"
+                 class="w-full px-3 py-2 rounded-lg bg-canvas border border-white/10 text-sm font-mono text-zinc-100 focus:outline-none focus:border-amber-500/60" />
+        </div>
+
+        <label class="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+          <input type="checkbox" x-model="form.active" class="accent-amber-500" />
+          <span>Active (poll automatically on schedule)</span>
+        </label>
+
+        <div class="pt-3 border-t border-white/10 flex justify-end gap-2">
+          <button type="button" @click="modalOpen = false"
+                  class="px-4 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300">Cancel</button>
+          <button type="submit" id="save-sub-btn"
+                  class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs">
+            <span x-text="editingId ? 'Save Changes' : 'Create Subscription'"></span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function subscriptionsApp() {
+  return {
+    subscriptions: [],
+    logs: [],
+    adapters: [],
+    subjects: [],
+    logStatusFilter: '',
+    autoRefresh: true,
+    refreshTimer: null,
+    runningIds: [],
+
+    modalOpen: false,
+    editingId: null,
+    form: {
+      subject_name: '',
+      adapter_name: '',
+      target_url_or_query: '',
+      interval_minutes: 60,
+      active: true,
+    },
+
+    async init() {
+      const [adaptersRes, subjectsRes] = await Promise.all([
+        fetch('/api/adapters'),
+        fetch('/api/subjects'),
+      ]);
+      if (adaptersRes.ok) this.adapters = await adaptersRes.json();
+      if (subjectsRes.ok) this.subjects = await subjectsRes.json();
+      await this.loadAll();
+      this.toggleAutoRefresh();
+    },
+
+    async loadAll() {
+      await Promise.all([this.loadSubscriptions(), this.loadLogs()]);
+    },
+
+    async loadSubscriptions() {
+      const res = await fetch('/api/subscriptions');
+      if (res.ok) {
+        this.subscriptions = await res.json();
+        this.runningIds = this.runningIds.filter(id => {
+          const s = this.subscriptions.find(x => x.id === id);
+          return s && s.is_running;
+        });
+      }
+    },
+
+    async loadLogs() {
+      const params = new URLSearchParams({ limit: '100' });
+      if (this.logStatusFilter) params.set('status', this.logStatusFilter);
+      const res = await fetch(`/api/logs?${params.toString()}`);
+      if (res.ok) this.logs = await res.json();
+    },
+
+    toggleAutoRefresh() {
+      if (this.refreshTimer) {
+        clearInterval(this.refreshTimer);
+        this.refreshTimer = null;
+      }
+      if (this.autoRefresh) {
+        this.refreshTimer = setInterval(() => this.loadAll(), 4000);
+      }
+    },
+
+    statusBadgeClass(st) {
+      if (st === 'success') return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+      if (st === 'running') return 'bg-amber-500/15 text-amber-300 border border-amber-500/30';
+      if (st === 'partial') return 'bg-sky-500/15 text-sky-300 border border-sky-500/30';
+      return 'bg-rose-500/15 text-rose-300 border border-rose-500/30';
+    },
+
+    openCreateModal() {
+      this.editingId = null;
+      this.form = {
+        subject_name: '',
+        adapter_name: this.adapters[0] ? this.adapters[0].name : '',
+        target_url_or_query: '',
+        interval_minutes: 60,
+        active: true,
+      };
+      this.modalOpen = true;
+    },
+
+    openEditModal(sub) {
+      this.editingId = sub.id;
+      this.form = {
+        subject_name: sub.subject ? sub.subject.name : '',
+        adapter_name: sub.adapter_name,
+        target_url_or_query: sub.target_url_or_query,
+        interval_minutes: sub.interval_minutes,
+        active: sub.active,
+      };
+      this.modalOpen = true;
+    },
+
+    async saveModal() {
+      const payload = {
+        adapter_name: this.form.adapter_name,
+        target_url_or_query: this.form.target_url_or_query.trim(),
+        interval_minutes: Number(this.form.interval_minutes) || 60,
+        active: Boolean(this.form.active),
+      };
+      if (this.form.subject_name.trim()) {
+        payload.subject_name = this.form.subject_name.trim();
+      } else if (this.editingId) {
+        payload.clear_subject = true;
+      }
+
+      const url = this.editingId ? `/api/subscriptions/${this.editingId}` : '/api/subscriptions';
+      const method = this.editingId ? 'PATCH' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        this.modalOpen = false;
+        notify(this.editingId ? 'Subscription updated' : 'Subscription created', 'success');
+        await this.loadSubscriptions();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        notify(err.detail || 'Failed to save subscription', 'error');
+      }
+    },
+
+    async toggleActive(sub) {
+      const res = await fetch(`/api/subscriptions/${sub.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: !sub.active }),
+      });
+      if (res.ok) {
+        notify(sub.active ? 'Subscription paused' : 'Subscription resumed', 'info');
+        await this.loadSubscriptions();
+      }
+    },
+
+    async runNow(sub) {
+      this.runningIds.push(sub.id);
+      const res = await fetch(`/api/subscriptions/${sub.id}/run`, { method: 'POST' });
+      if (res.ok) {
+        notify('Sync triggered in background', 'success');
+        setTimeout(() => this.loadAll(), 800);
+      } else {
+        this.runningIds = this.runningIds.filter(id => id !== sub.id);
+        const err = await res.json().catch(() => ({}));
+        notify(err.detail || 'Could not trigger sync', 'error');
+      }
+    },
+
+    async deleteSub(sub) {
+      if (!confirm(`Delete subscription for "${sub.target_url_or_query}"?`)) return;
+      const res = await fetch(`/api/subscriptions/${sub.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        notify('Subscription deleted', 'success');
+        await this.loadSubscriptions();
+      }
+    },
+
+    async clearLogs() {
+      const res = await fetch('/api/logs', { method: 'DELETE' });
+      if (res.ok) {
+        notify('Cleared finished logs', 'info');
+        await this.loadLogs();
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

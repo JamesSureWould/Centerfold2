@@ -1,0 +1,10 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+sqlmodel==0.0.24
+APScheduler==3.11.0
+Pillow==11.2.1
+Jinja2==3.1.6
+python-multipart==0.0.20
+pydantic-settings==2.9.1
+yt-dlp>=2025.3.31
+gallery-dl>=1.29.3
